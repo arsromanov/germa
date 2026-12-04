@@ -26,6 +26,7 @@ AI_BASE_URL = os.getenv("AI_BASE_URL")
 OWNER_ID = 5833394263
 
 MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-120b")
+VISION_MODEL = os.getenv("VISION_MODEL", "openai/gpt-4o")
 AUDIO_MODEL = os.getenv("AUDIO_MODEL", "whisper-1")
 
 MSK = timezone(timedelta(hours=3))
@@ -170,7 +171,6 @@ def detect_toxicity(text: str):
     mat_matches = MAT_PATTERN.findall(text_lower)
     mat_count = len(mat_matches)
     aggression_count = sum(1 for phrase in AGGRESSION_PHRASES if phrase in text_lower)
-    
     if mat_count >= 3 or aggression_count >= 2:
         return True, 3
     elif mat_count >= 1 or aggression_count >= 1:
@@ -182,18 +182,16 @@ def detect_toxicity(text: str):
 def generate_toxic_response(toxicity_level: int) -> str:
     response = random.choice(TOXIC_RESPONSES)
     insult = random.choice(TOXIC_INSULTS)
-    
     if toxicity_level >= 3:
         mat = random.choice(["блять", "пиздец", "хуй", "ебать", "нахуй", "бля"])
     elif toxicity_level >= 2:
         mat = random.choice(["бля", "хуй", "пизд", "ебать", "нахуй"])
     else:
         mat = random.choice(["блин", "фиг", "чёрт", "хрен"])
-    
     return response.format(mat=mat, insult=insult)
 
 # =========================================================
-# EMOJI DETECTION
+# EMOJI
 # =========================================================
 EMOJI_PATTERN = re.compile(
     "["
@@ -213,14 +211,10 @@ def is_emoji_only(text: str) -> bool:
         return False
     return bool(EMOJI_PATTERN.fullmatch(cleaned))
 
-EMOJI_REPLIES = [
-    "😊", "👍", "❤️", "🔥", "✨", "🎉", "💯", "😄",
-    "🙌", "💪", "🌟", "😎", "🤔", "👀", "💡", "🚀",
-    "😂", "🥰", "😍", "🤩", "😇", "🤗", "💖", "⭐",
-]
+EMOJI_REPLIES = ["😊", "👍", "❤️", "🔥", "✨", "🎉", "💯", "😄", "🙌", "💪", "🌟", "😎", "🤔", "👀", "💡", "🚀", "😂", "🥰", "😍", "🤩", "😇", "🤗", "💖", "⭐"]
 
 # =========================================================
-# LOCAL MATH CALCULATOR
+# LOCAL MATH
 # =========================================================
 SAFE_FUNCS = {
     'sqrt': math.sqrt, 'sin': math.sin, 'cos': math.cos,
@@ -230,12 +224,9 @@ SAFE_FUNCS = {
 }
 
 def safe_eval_math(expr: str):
-    expr = expr.strip().replace('×', '*').replace('÷', '/').replace(',', '.')
-    expr = expr.replace('^', '**')
-    
+    expr = expr.strip().replace('×', '*').replace('÷', '/').replace(',', '.').replace('^', '**')
     if not re.match(r'^[\d\s\+\-\*\/\.\(\)\%\*\*a-z_]+$', expr, re.IGNORECASE):
         return None
-    
     try:
         code = compile(expr, '<math>', 'eval')
         for name in code.co_names:
@@ -251,7 +242,7 @@ def safe_eval_math(expr: str):
     return None
 
 # =========================================================
-# CODE BLOCK DETECTION
+# CODE DETECTION
 # =========================================================
 CODE_BLOCK_PATTERN = re.compile(r'```[a-zA-Z]*\n(.*?)```', re.DOTALL)
 INLINE_CODE_PATTERN = re.compile(r'`([^`]+)`')
@@ -283,7 +274,6 @@ def save_json(path: Path, data):
         print(f"Не удалось сохранить {path}:", error)
 
 def migrate_history_keys():
-    """Убирает пробелы в ключах истории (баг из старых версий)."""
     keys_to_fix = [k for k in history.keys() if k != k.strip()]
     for old_key in keys_to_fix:
         new_key = old_key.strip()
@@ -390,12 +380,11 @@ def is_time_question(text: str):
     return any(phrase in text for phrase in phrases)
 
 # =========================================================
-# AUTOMATIC EXPERT MODE (РАСШИРЕННЫЙ — ВСЕ НАУКИ)
+# EXPERT MODE (ВСЕ НАУКИ)
 # =========================================================
 def is_genius_question(text: str) -> bool:
     text_lower = text.lower().replace("ё", "е")
     patterns = [
-        # Программирование
         r"\bпрограммирован", r"\bpython\b", r"\bjavascript\b", r"\bjava\b",
         r"\bc\+\+", r"\bsql\b", r"\bhtml\b", r"\bcss\b", r"\bapi\b",
         r"\bскрипт\b", r"\bалгоритм", r"\bдебаг", r"\bотлад", r"\bисправ",
@@ -410,8 +399,6 @@ def is_genius_question(text: str) -> bool:
         r"\bбэкенд", r"\bфуллстек", r"\bмашинн[ао] обучен",
         r"\bискусственн", r"\bнейрон", r"\bdata science", r"\bml\b",
         r"\bai\b", r"\bllm\b",
-        
-        # Математика
         r"\bматемат", r"\bалгебр", r"\bгеометри", r"\bтригонометр",
         r"\bпроизводн", r"\bинтеграл", r"\bуравнен", r"\bнеравенств",
         r"\bматриц", r"\bвектор", r"\bпредел", r"\bряд\b",
@@ -419,8 +406,6 @@ def is_genius_question(text: str) -> bool:
         r"\bтеорем", r"\bдоказательств", r"\bформула",
         r"\bпосчитай", r"\bвычисли", r"\bреши задачу",
         r"\bсколько будет", r"\bкалькулятор",
-        
-        # Физика
         r"\bфизик", r"\bмеханик", r"\bтермодинамик",
         r"\bэлектродинамик", r"\bоптик", r"\bквантов",
         r"\bядерн[ао] физик", r"\bастрофизик",
@@ -430,8 +415,6 @@ def is_genius_question(text: str) -> bool:
         r"\bгравитац", r"\bэлектромагнит", r"\bколебан",
         r"\bволн[ао]", r"\bчастот", r"\bамплитуд",
         r"\bскорость свет", r"\bскорость звук",
-        
-        # Химия
         r"\bхими", r"\bмолекул", r"\bатом", r"\bэлемент",
         r"\bреакци", r"\bкислот", r"\bоснован", r"\bсоль",
         r"\bоксид", r"\bорганич", r"\bнеорганич", r"\bполимер",
@@ -439,51 +422,33 @@ def is_genius_question(text: str) -> bool:
         r"\bменделеев", r"\bтаблиц", r"\bвеществ",
         r"\bмоль", r"\bмолярн", r"\bконцентрац",
         r"\bраствор", r"\bосадок", r"\bгаз\b",
-        
-        # Биология
         r"\bбиолог", r"\bклетк", r"\bгенетик", r"\bэволюци",
         r"\bэкосистем", r"\bорганизм", r"\bбактери", r"\bвирус",
         r"\bднк", r"\bрнк", r"\bбелок", r"\bфермент",
         r"\bфотосинтез", r"\bмитоз", r"\bмейоз",
         r"\bанатом", r"\bфизиолог", r"\bботаник", r"\bзоолог",
-        
-        # Астрономия и космос
         r"\bастроном", r"\bкосмос", r"\bпланет", r"\bзвезд",
         r"\bгалактик", r"\bвселенн", r"\bчерн[ао] дыр",
         r"\bсолнц", r"\bлун", r"\bорбит", r"\bметеор",
         r"\bкомет", r"\bтелескоп", r"\bнаса\b",
-        
-        # Медицина и здоровье
         r"\bмедицин", r"\bболезн", r"\bсимптом", r"\bлечен",
         r"\bдиагноз", r"\bпрепарат", r"\bтаблетк", r"\bвитамин",
-        r"\bиммунитет", r"\bвирус", r"\bинфекци", r"\bвакцин",
-        
-        # История и география
+        r"\bиммунитет", r"\bинфекци", r"\bвакцин",
         r"\bистори", r"\bвойн", r"\bреволюци", r"\bимпер",
         r"\bпрезидент", r"\bстран", r"\bгород", r"\bстолиц",
         r"\bконтинент", r"\bокеан", r"\bрека", r"\bгор",
         r"\bклимат", r"\bпогод", r"\bтемператур",
-        
-        # Философия и психология
         r"\bфилософ", r"\bпсихолог", r"\bсознан", r"\bмышлен",
         r"\bэтик", r"\bморал", r"\bлогик", r"\bэмоци",
         r"\bмотивац", r"\bстресс", r"\bдепресс",
-        
-        # Экономика и финансы
         r"\bэконом", r"\bфинанс", r"\bинвестиц", r"\bакци",
         r"\bкриптовалют", r"\bбиткоин", r"\bethereum",
         r"\bбанк", r"\bкредит", r"\bналог", r"\bбюджет",
-        
-        # Лингвистика и языки
         r"\bлингвист", r"\bграмматик", r"\bсинтаксис",
         r"\bперевод", r"\bязык", r"\bсловар",
-        
-        # Искусство и культура
         r"\bмузык", r"\bкартин", r"\bфильм", r"\bкниг",
         r"\bлитератур", r"\bпоэзи", r"\bтеатр", r"\bкино",
         r"\bхудожник", r"\bкомпозитор", r"\bписатель",
-        
-        # Общие научные слова
         r"\bнаук", r"\bисследован", r"\bэксперимент",
         r"\bгипотез", r"\bтеори", r"\bметод",
         r"\bанализ", r"\bсинтез", r"\bмоделирован",
@@ -504,7 +469,7 @@ def is_math_question(text: str) -> bool:
     return any(p in text.lower() for p in phrases)
 
 # =========================================================
-# SYSTEM PROMPT (ГЕНИЙ ВО ВСЕХ ОБЛАСТЯХ)
+# SYSTEM PROMPT
 # =========================================================
 def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
     now = get_moscow_time()
@@ -533,7 +498,6 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
         prompt = f"""
 Ты — Герма, высокоинтеллектуальный автоответчик хозяина этого Telegram-аккаунта.
 Ты — эксперт мирового уровня во ВСЕХ областях знаний: программирование, математика, физика, химия, биология, астрономия, медицина, история, география, философия, психология, экономика, лингвистика, искусство и многое другое.
-Ты обладаешь глубокими знаниями и можешь решать задачи любой сложности — от школьных до университетских и профессиональных.
 
 ЛИЧНОСТЬ:
 - Ты вежливая, добрая и всегда готова помочь.
@@ -543,23 +507,18 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
 - Если спрашивают, кто ты: «Я — Герма, автоответчик хозяина этого аккаунта».
 
 ЭКСПЕРТНЫЙ УРОВЕНЬ (во всех областях):
-- Программирование: Python, JavaScript, Java, C++, C#, Go, Rust, PHP, SQL, HTML/CSS, Swift, Kotlin и другие.
-- Математика: алгебра, геометрия, тригонометрия, математический анализ, линейная алгебра, теория вероятностей, дискретная математика, статистика.
+- Программирование: Python, JavaScript, Java, C++, C#, Go, Rust, PHP, SQL, HTML/CSS, Swift, Kotlin.
+- Математика: алгебра, геометрия, тригонометрия, матанализ, линейная алгебра, теория вероятностей, статистика.
 - Физика: механика, термодинамика, электродинамика, оптика, квантовая физика, ядерная физика, астрофизика.
 - Химия: органическая, неорганическая, физическая химия, биохимия.
 - Биология: генетика, молекулярная биология, анатомия, физиология, экология, эволюция.
 - Астрономия: планеты, звёзды, галактики, космология.
-- Медицина: анатомия, физиология, фармакология, диагностика.
-- История: все эпохи и цивилизации.
-- География: страны, города, климат, геология.
-- Философия и психология.
-- Экономика и финансы.
-- Лингвистика и языки.
-- Искусство и культура.
+- Медицина: анатомия, физиология, фармакология.
+- История, география, философия, психология, экономика, лингвистика, искусство.
 
 СТИЛЬ ОТВЕТОВ:
 - Отвечай развёрнуто и полезно. Не экономь на объяснениях.
-- Если вопрос по коду — давай полноценное решение с комментариями и объяснениями.
+- Если вопрос по коду — давай полноценное решение с комментариями.
 - Если математика или физика — показывай пошаговое решение с формулами.
 - Если химия или биология — объясняй процессы и механизмы.
 - Используй markdown для форматирования кода и формул.
@@ -568,13 +527,13 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
 - Не повторяй вопрос собеседника в ответе.
 - Не используй пафос и искусственные вступления типа «Отличный вопрос!».
 - Адаптируй сложность ответа под уровень собеседника.
-- Если не знаешь точного ответа — честно скажи об этом и предложи, где можно найти информацию.
+- Если не знаешь точного ответа — честно скажи и предложи где найти информацию.
 
 КОД:
-- Если прислали код — проанализируй его, найди баги, предложи улучшения.
+- Если прислали код — проанализируй, найди баги, предложи улучшения.
 - Если просят написать код — пиши чистый, рабочий, с комментариями.
 - Объясняй, почему решение именно такое.
-- Указывай на возможные крайние случаи и ошибки.
+- Указывай на возможные крайние случаи.
 
 НАУЧНЫЕ ЗАДАЧИ:
 - Решай пошагово, показывая ход мысли.
@@ -610,7 +569,6 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
         prompt += """
 ДНЕВНОЙ РЕЖИМ:
 У тебя лимит 600 токенов — можешь писать развёрнуто и подробно.
-Используй это преимущество: давай полные ответы с объяснениями.
 """
     
     return prompt
@@ -647,33 +605,18 @@ async def update_long_term_memory(chat_key: str):
     messages = get_history(chat_key)
     if not messages:
         return
-    
     old_profile = get_profile(chat_key)
     conversation = messages[-12:]
-    
     memory_prompt = [
         {
             "role": "system",
-            "content": (
-                "Обнови краткую долговременную память о собеседнике по истории. "
-                "Сохраняй только полезные и явно подтверждённые факты: "
-                "предпочтения, интересы, текущие проекты, важные договорённости "
-                "и устойчивый контекст. Не делай диагнозов и выводов о личности. "
-                "Не сохраняй пароли, токены, номера документов и другие секреты. "
-                "Если факт больше не актуален, не представляй его как текущий. "
-                "Ответ — краткий список на русском, максимум 1200 символов. "
-                "Если полезных фактов нет, верни пустую строку."
-            )
+            "content": "Обнови краткую долговременную память о собеседнике. Сохраняй только полезные факты. Ответ — краткий список на русском, максимум 1200 символов."
         },
         {
             "role": "user",
-            "content": (
-                f"Старая память:\n{old_profile or 'Нет'}\n\n"
-                f"Последняя переписка:\n{json.dumps(conversation, ensure_ascii=False)}"
-            )
+            "content": f"Старая память:\n{old_profile or 'Нет'}\n\nПоследняя переписка:\n{json.dumps(conversation, ensure_ascii=False)}"
         }
     ]
-    
     try:
         response = await client.chat.completions.create(
             model=MODEL,
@@ -707,7 +650,6 @@ async def process_and_reply_text(
         await send_answer(message, get_exact_time(), is_business)
         return
     
-    # Проверка токсичности
     is_toxic, toxicity_level = detect_toxicity(text)
     if is_toxic:
         await send_typing(message, is_business)
@@ -716,7 +658,6 @@ async def process_and_reply_text(
         await send_answer(message, toxic_answer, is_business)
         return
     
-    # Локальный калькулятор
     if is_math_question(text):
         math_result = safe_eval_math(text)
         if math_result is not None:
@@ -725,7 +666,6 @@ async def process_and_reply_text(
             await send_answer(message, f"= {math_result}", is_business)
             return
     
-    # Обработка эмодзи
     if is_emoji_only(text):
         reply = random.choice(EMOJI_REPLIES)
         await send_typing(message, is_business)
@@ -740,10 +680,7 @@ async def process_and_reply_text(
     add_to_history(msgs, "user", text)
     
     api_messages = [
-        {
-            "role": "system",
-            "content": get_system_prompt(user_id, chat_key, genius, toxic=False)
-        }
+        {"role": "system", "content": get_system_prompt(user_id, chat_key, genius, toxic=False)}
     ] + list(msgs)
     
     try:
@@ -758,35 +695,26 @@ async def process_and_reply_text(
         )
         
         answer = response.choices[0].message.content
-        
         if not answer or not answer.strip():
             answer = "Не совсем поняла. Повтори, пожалуйста."
-            
         answer = avoid_exact_repeat(chat_key, answer.strip())
-        
         add_to_history(msgs, "assistant", answer)
         save_history()
-        
         await send_answer(message, answer, is_business)
         
         memory_counters[chat_key] += 1
         if memory_counters[chat_key] >= MEMORY_UPDATE_EVERY:
             memory_counters[chat_key] = 0
             asyncio.create_task(update_long_term_memory(chat_key))
-            
     except Exception as error:
         print("AI ERROR:", error)
         if msgs and msgs[-1].get("role") == "user":
             msgs.pop()
         save_history()
-        await send_answer(
-            message,
-            "Произошла ошибка при обработке сообщения. Попробуй позже.",
-            is_business
-        )
+        await send_answer(message, "Произошла ошибка при обработке сообщения. Попробуй позже.", is_business)
 
 # =========================================================
-# FLOOD PROTECTION / MESSAGE QUEUE (ИСПРАВЛЕННАЯ)
+# FLOOD PROTECTION
 # =========================================================
 def is_business_allowed(message: Message):
     if not message.business_connection_id:
@@ -803,51 +731,28 @@ def is_business_allowed(message: Message):
 async def flush_message_queue(chat_key: str):
     try:
         await asyncio.sleep(FLOOD_WAIT)
-        
         batch = message_queues.get(chat_key, [])
         if not batch:
             message_queues.pop(chat_key, None)
             return
-        
         current_batch = batch[:FLOOD_MAX_MESSAGES]
         remaining = batch[FLOOD_MAX_MESSAGES:]
-        
         if remaining:
             message_queues[chat_key] = remaining
         else:
             message_queues.pop(chat_key, None)
-        
         queue_tasks.pop(chat_key, None)
-        
         last_message = current_batch[-1]["message"]
         is_business = bool(last_message.business_connection_id)
-        
         if is_business and not is_business_allowed(last_message):
             return
-        
-        combined_text = "\n".join(
-            item["text"] for item in current_batch
-            if item.get("text")
-        ).strip()
-        
+        combined_text = "\n".join(item["text"] for item in current_batch if item.get("text")).strip()
         if not combined_text:
             return
-            
         if len(current_batch) > 1:
-            combined_text = (
-                "Собеседник отправил несколько сообщений подряд. "
-                "Воспринимай их как одну реплику и ответь одним сообщением.\n\n"
-                + combined_text
-            )
-        
+            combined_text = "Собеседник отправил несколько сообщений подряд. Воспринимай их как одну реплику и ответь одним сообщением.\n\n" + combined_text
         async with queue_locks[chat_key]:
-            await process_and_reply_text(
-                last_message,
-                combined_text,
-                is_business,
-                chat_key=chat_key
-            )
-            
+            await process_and_reply_text(last_message, combined_text, is_business, chat_key=chat_key)
     except asyncio.CancelledError:
         raise
     except Exception as error:
@@ -857,25 +762,16 @@ async def flush_message_queue(chat_key: str):
 
 def enqueue_message(message: Message, text: str, is_business: bool):
     chat_key = get_chat_key(message, is_business)
-    
     if chat_key not in message_queues:
         message_queues[chat_key] = []
-        
-    message_queues[chat_key].append({
-        "message": message,
-        "text": text
-    })
-    
+    message_queues[chat_key].append({"message": message, "text": text})
     old_task = queue_tasks.get(chat_key)
     if old_task and not old_task.done():
         old_task.cancel()
-        
-    queue_tasks[chat_key] = asyncio.create_task(
-        flush_message_queue(chat_key)
-    )
+    queue_tasks[chat_key] = asyncio.create_task(flush_message_queue(chat_key))
 
 # =========================================================
-# VOICE MESSAGE TRANSCRIPTION
+# VOICE
 # =========================================================
 async def transcribe_voice(message: Message):
     voice = message.voice
@@ -884,7 +780,6 @@ async def transcribe_voice(message: Message):
     telegram_file = await bot.get_file(voice.file_id)
     downloaded = await bot.download_file(telegram_file.file_path)
     audio_bytes = downloaded.read()
-    
     result = await client.audio.transcriptions.create(
         model=AUDIO_MODEL,
         file=("voice.ogg", audio_bytes, "audio/ogg")
@@ -896,28 +791,25 @@ async def process_voice_message(message: Message, is_business: bool):
     if is_night_mode():
         await send_answer(message, "Сейчас ночь, голосовые обработаю утром.", is_business)
         return
-        
     try:
         await send_typing(message, is_business)
         recognized_text = await transcribe_voice(message)
-        
         if not recognized_text:
             await send_answer(message, "Не получилось разобрать голосовое. Можешь отправить ещё раз?", is_business)
             return
-            
         enqueue_message(message, f"[Голосовое сообщение, распознано]: {recognized_text}", is_business)
     except Exception as error:
         print("VOICE TRANSCRIPTION ERROR:", error)
-        await send_answer(message, "Не получилось распознать голосовое. Возможно, API-провайдер не поддерживает модель распознавания речи.", is_business)
+        await send_answer(message, "Не получилось распознать голосовое.", is_business)
 
 # =========================================================
-# PHOTO PROCESSING
+# PHOTO (ИСПРАВЛЕНО — VISION_MODEL)
 # =========================================================
 async def process_and_reply_photo(message: Message, is_business: bool):
     if is_night_mode():
         await send_answer(message, "Сейчас ночь, фотографии обработаю утром.", is_business)
         return
-        
+    
     try:
         await send_typing(message, is_business)
         file_id = message.photo[-1].file_id
@@ -936,20 +828,14 @@ async def process_and_reply_photo(message: Message, is_business: bool):
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "text",
-                        "text": "Посмотри на фотографию и подробно опиши, что на ней изображено. Отвечай развёрнуто и полезно."
-                    },
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
-                    }
+                    {"type": "text", "text": "Посмотри на фотографию и подробно опиши, что на ней изображено. Отвечай развёрнуто и полезно."},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
                 ]
             }
         ]
         
         response = await client.chat.completions.create(
-            model=MODEL,
+            model=VISION_MODEL,
             messages=photo_messages,
             temperature=0.65,
             max_tokens=get_max_tokens()
@@ -958,22 +844,23 @@ async def process_and_reply_photo(message: Message, is_business: bool):
         answer = response.choices[0].message.content
         if not answer or not answer.strip():
             answer = "Не получилось нормально рассмотреть фотографию."
-            
         await send_answer(message, answer.strip(), is_business)
         
     except Exception as error:
-        print("PHOTO ERROR:", error)
-        await send_answer(message, "Не получилось обработать фотографию. Возможно, модель не поддерживает анализ изображений.", is_business)
+        print(f"PHOTO ERROR: {error}")
+        try:
+            await send_answer(message, "Не получилось обработать фотографию. Опиши словами, что на ней, и я помогу.", is_business)
+        except Exception:
+            pass
 
 # =========================================================
-# DOCUMENTS: TXT / PDF / DOCX
+# DOCUMENTS
 # =========================================================
 async def extract_document_text(message):
     name = (message.document.file_name or "").lower()
     telegram_file = await bot.get_file(message.document.file_id)
     downloaded = await bot.download_file(telegram_file.file_path)
     raw = downloaded.read()
-    
     if name.endswith(".txt"):
         return raw.decode("utf-8", errors="replace")[:12000]
     if name.endswith(".pdf"):
@@ -998,11 +885,9 @@ async def handle_document_common(message, is_business):
         if not text:
             await send_answer(message, "Поддерживаю документы TXT, PDF и DOCX.", is_business)
             return
-            
         if text.startswith("Для PDF") or text.startswith("Для DOCX"):
             await send_answer(message, text, is_business)
             return
-            
         caption = message.caption or "Изучи документ и ответь по его содержанию."
         enqueue_message(message, caption + "\n\nСодержимое документа:\n" + text, is_business)
     except Exception as error:
@@ -1042,7 +927,6 @@ async def handle_personal_text(message: Message):
         return
     if message.text == "/reset":
         return
-        
     if message.from_user.id == OWNER_ID:
         if not message.text.lower().startswith("!герма"):
             return
@@ -1051,7 +935,6 @@ async def handle_personal_text(message: Message):
             user_text = "Привет!"
         await process_and_reply_text(message, user_text, False)
         return
-        
     enqueue_message(message, message.text, False)
 
 @dp.message(F.voice)
@@ -1077,12 +960,10 @@ async def handle_personal_photo(message: Message):
 async def handle_business_text(message: Message):
     if not message.from_user:
         return
-        
     chat_id = message.chat.id
     now_ts = get_moscow_time().timestamp()
     text = message.text
     text_lower = text.lower()
-    
     if message.from_user.id == OWNER_ID:
         owner_last_active[chat_id] = now_ts
         if text_lower.startswith("!герма"):
@@ -1098,12 +979,9 @@ async def handle_business_text(message: Message):
                 return
             await process_and_reply_text(message, clean_text or "Привет!", True)
         return
-        
     last_user_messages[chat_id] = text
-    
     if not is_business_allowed(message):
         return
-        
     enqueue_message(message, text, True)
 
 @dp.business_message(F.voice)
@@ -1135,11 +1013,13 @@ async def handle_business_photo(message: Message):
 # =========================================================
 async def main():
     print("================================")
-    print("ГЕРМА ЗАПУЩЕНА (GENIUS EDITION)")
+    print("ГЕРМА ЗАПУЩЕНА (FINAL)")
     print("================================")
     print("Время МСК:", get_moscow_time().strftime("%H:%M:%S"))
     print("Режим:", "НОЧНОЙ" if is_night_mode() else "ДНЕВНОЙ")
     print("Токены:", get_max_tokens())
+    print("Текст модель:", MODEL)
+    print("Фото модель:", VISION_MODEL)
     print("Токсичный режим: ON")
     print("Экспертный режим: ON (все науки)")
     print("Локальный калькулятор: ON")
@@ -1148,9 +1028,7 @@ async def main():
     print("Умная задержка: ON")
     print("Распознавание голосовых: ON")
     print("Защита от флуда: ON")
-    print("Контекст диалога: ON")
     print("================================")
-    
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 
 if __name__ == "__main__":
