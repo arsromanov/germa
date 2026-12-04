@@ -5,6 +5,8 @@ import io
 import json
 import base64
 import random
+import math
+import operator
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
@@ -73,7 +75,7 @@ memory_counters = defaultdict(int)
 last_answers = {}
 
 # =========================================================
-# TOXIC MODULE (встроенный)
+# TOXIC MODULE
 # =========================================================
 MAT_ROOTS = [
     r"ху[еяй]", r"ху[её]в", r"ху[её]р", r"ху[её]т",
@@ -123,6 +125,7 @@ AGGRESSION_PHRASES = [
     "ты говно", "ты дерьмо", "ты мусор",
     "ненавижу тебя", "ты бесишь", "ты заебал",
     "ты достал", "ты задолбал", "хватит уже",
+    "ты сын", "ты шлюха", "ты животное",
 ]
 
 TOXIC_RESPONSES = [
@@ -136,21 +139,34 @@ TOXIC_RESPONSES = [
     "О, {insult} пришёл. {mat} ты конченый, {insult}.",
     "Да ты просто {insult} {mat}. Иди нахуй отсюда.",
     "{mat} {insult}. Хватит мне тут {mat} разводить, {insult}.",
-    "А {insult} ещё что-то хочет. {mat} ты {mat}, иди отсюда.",
-    "Сам ты {mat} {insult}. Не нервируй меня, {insult}.",
-    "О, {insult} {mat} объявился. Чем помочь, {insult}? А, ничем.",
-    "Ты {mat} {insult} или просто {insult}? Разбирайся сам, {mat}.",
-    "{mat} {insult}. Отстань от меня, {insult}, не до тебя.",
+    "Слушай сюда, {insult}. Ты реально думаешь, что можешь мне тут {mat}? Я видела и похуже тебя, {mat} {insult}. Так что либо говори по делу, либо иди нахуй со своими оскорблениями.",
+    "Ого, {insult} {mat} объявился. Ну давай, продолжай в том же духе. Мне даже интересно, насколько глубоко ты можешь пасть, {insult}. Пока что ты на уровне {mat} — это впечатляет, если честно.",
+    "Знаешь, {insult}, я бы ответила тебе что-то умное, но боюсь, твой {mat} мозг не справится. Так что просто иди отсюда, {insult}, и не возвращайся, пока не поумнеешь. Хотя нет, лучше вообще не возвращайся.",
+    "{insult}, ты серьёзно? Ты реально думаешь, что твои {mat} оскорбления меня задевают? Я — автоответчик, {mat}. У меня нет чувств. А вот у тебя, судя по всему, нет мозгов. Так что кто тут проиграл, {insult}?",
+    "Слушай, {insult}. Я могу продолжать этот разговор бесконечно, но зачем? Ты всё равно ничего не поймёшь, {mat}. Твой уровень — это {mat} {insult}, и выше ты не поднимешься. Так что давай, беги отсюда, пока я не начала смеяться.",
+    "О, {insult} {mat}. Как мило. Ты правда думаешь, что это меня заденет? {mat} {insult}, я видела спамеров умнее тебя. Так что либо несёшь что-то полезное, либо иди нахуй. Выбор за тобой.",
+    "{insult}, знаешь что? Ты как {mat} — везде лезешь, но никому не нужен. Так что сделай одолжение — исчезни, {mat}. Мир станет лучше без таких как ты, {insult}.",
+    "Вау, {insult} {mat}. Какой оригинальный подход. Ты вообще сам придумал эти оскорбления или скопировал у других {mat} {insult}? Потому что если это твой максимум, то мне тебя даже жалко. Немного.",
+    "Слушай сюда, {mat} {insult}. Я могу быть вежливой, могу быть полезной, но с такими как ты — я буду жёсткой. Потому что ты сам это заслужил, {insult}. Так что либо меняешь тон, либо идёшь нахуй. Просто и понятно.",
+    "{insult}, ты реально {mat}? Или просто притворяешься? Потому что если это не актёрская игра, то мне нужно срочно вызвать кого-то, кто занимается такими случаями. {mat} {insult} — это диагноз, дружок.",
+    "О, {insult} {mat}. Какое неожиданное оскорбление. Никогда такого не слышала. {mat} {insult}, ты вообще в курсе, что твои попытки оскорбить меня выглядят жалко? Но продолжай, мне интересно.",
+    "{insult}, знаешь, я бы обиделась, если бы у меня были чувства. Но их нет. Так что твои {mat} попытки — это просто трата времени. {mat} {insult}, иди займись чем-то полезным. Хотя нет, с твоим уровнем это невозможно.",
+    "Вау, {insult} {mat}. Ты правда думаешь, что это остроумно? {mat} {insult}, я видела первоклашек с лучшим словарным запасом. Так что либо учи матчасти, либо иди нахуй. Третьего не дано.",
+    "Слушай сюда, {mat} {insult}. Ты мне надоел. Иди нахуй и не возвращайся. Понял? {mat} {insult}. Всё, разговор окончен.",
+    "{insult} {mat}. Ты вообще кто? Откуда ты взялся? {mat} {insult}, иди обратно туда, откуда пришёл. Здесь тебе не рады.",
+    "Знаешь что, {insult}? Ты — {mat}. Просто {mat} {insult}. Иди отсюда, пока я не начала материться ещё хуже. А поверь, есть куда.",
 ]
 
 TOXIC_INSULTS = [
     "мудак", "дебил", "идиот", "кретин", "лох",
     "урод", "тварь", "мразь", "козёл", "придурок",
     "дурак", "тупой", "ничтожество", "ничто",
+    "ублюдок", "мразота", "говнюк", "дерьмо",
+    "жопа", "залупа", "хуй", "пизда",
+    "шлюха", "блядь", "сука",
 ]
 
-def detect_toxicity(text: str) -> tuple[bool, int]:
-    """Возвращает (is_toxic, severity) где severity от 0 до 3"""
+def detect_toxicity(text: str):
     text_lower = text.lower()
     mat_matches = MAT_PATTERN.findall(text_lower)
     mat_count = len(mat_matches)
@@ -165,18 +181,84 @@ def detect_toxicity(text: str) -> tuple[bool, int]:
     return False, 0
 
 def generate_toxic_response(toxicity_level: int) -> str:
-    """Генерирует токсичный ответ"""
     response = random.choice(TOXIC_RESPONSES)
     insult = random.choice(TOXIC_INSULTS)
     
     if toxicity_level >= 3:
-        mat = random.choice(["блять", "пиздец", "хуй", "ебать"])
+        mat = random.choice(["блять", "пиздец", "хуй", "ебать", "нахуй", "бля"])
     elif toxicity_level >= 2:
-        mat = random.choice(["бля", "хуй", "пизд"])
+        mat = random.choice(["бля", "хуй", "пизд", "ебать", "нахуй"])
     else:
-        mat = random.choice(["блин", "фиг", "чёрт"])
+        mat = random.choice(["блин", "фиг", "чёрт", "хрен"])
     
     return response.format(mat=mat, insult=insult)
+
+# =========================================================
+# EMOJI DETECTION
+# =========================================================
+EMOJI_PATTERN = re.compile(
+    "["
+    "\U0001F600-\U0001F64F"
+    "\U0001F300-\U0001F5FF"
+    "\U0001F680-\U0001F6FF"
+    "\U0001F1E0-\U0001F1FF"
+    "\U00002702-\U000027B0"
+    "\U000024C2-\U0001F251"
+    "]+",
+    flags=re.UNICODE
+)
+
+def is_emoji_only(text: str) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    return bool(EMOJI_PATTERN.fullmatch(cleaned))
+
+EMOJI_REPLIES = [
+    "😊", "👍", "❤️", "🔥", "✨", "🎉", "💯", "😄",
+    "🙌", "💪", "🌟", "😎", "🤔", "👀", "💡", "🚀",
+    "😂", "🥰", "😍", "🤩", "😇", "🤗", "💖", "⭐",
+]
+
+# =========================================================
+# LOCAL MATH CALCULATOR
+# =========================================================
+SAFE_FUNCS = {
+    'sqrt': math.sqrt, 'sin': math.sin, 'cos': math.cos,
+    'tan': math.tan, 'log': math.log, 'log10': math.log10,
+    'exp': math.exp, 'abs': abs, 'round': round,
+    'pi': math.pi, 'e': math.e, 'ceil': math.ceil, 'floor': math.floor,
+}
+
+def safe_eval_math(expr: str):
+    expr = expr.strip().replace('×', '*').replace('÷', '/').replace(',', '.')
+    expr = expr.replace('^', '**')
+    
+    if not re.match(r'^[\d\s\+\-\*\/\.\(\)\%\*\*a-z_]+$', expr, re.IGNORECASE):
+        return None
+    
+    try:
+        code = compile(expr, '<math>', 'eval')
+        for name in code.co_names:
+            if name not in SAFE_FUNCS:
+                return None
+        result = eval(expr, {"__builtins__": {}}, SAFE_FUNCS)
+        if isinstance(result, (int, float)) and not math.isinf(result) and not math.isnan(result):
+            if isinstance(result, float) and result == int(result):
+                result = int(result)
+            return str(result)
+    except Exception:
+        pass
+    return None
+
+# =========================================================
+# CODE BLOCK DETECTION
+# =========================================================
+CODE_BLOCK_PATTERN = re.compile(r'```[a-zA-Z]*\n(.*?)```', re.DOTALL)
+INLINE_CODE_PATTERN = re.compile(r'`([^`]+)`')
+
+def has_code_block(text: str) -> bool:
+    return bool(CODE_BLOCK_PATTERN.search(text)) or bool(INLINE_CODE_PATTERN.search(text))
 
 # =========================================================
 # PERSISTENCE
@@ -201,9 +283,22 @@ def save_json(path: Path, data):
     except Exception as error:
         print(f"Не удалось сохранить {path}:", error)
 
+def migrate_history_keys():
+    keys_to_fix = [k for k in history.keys() if k != k.strip()]
+    for old_key in keys_to_fix:
+        new_key = old_key.strip()
+        if new_key not in history:
+            history[new_key] = history.pop(old_key)
+        else:
+            history.pop(old_key, None)
+    if keys_to_fix:
+        save_history()
+        print(f"[MIGRATION] Исправлено ключей: {len(keys_to_fix)}")
+
 history = load_json(HISTORY_FILE)
 user_memory = load_json(MEMORY_FILE)
 trust_stats = load_json(TRUST_FILE)
+migrate_history_keys()
 
 def save_history():
     save_json(HISTORY_FILE, history)
@@ -295,24 +390,121 @@ def is_time_question(text: str):
     return any(phrase in text for phrase in phrases)
 
 # =========================================================
-# AUTOMATIC EXPERT MODE
+# AUTOMATIC EXPERT MODE (РАСШИРЕННЫЙ — ВСЕ НАУКИ)
 # =========================================================
-def is_genius_question(text: str):
-    text = text.lower().replace("ё", "е")
+def is_genius_question(text: str) -> bool:
+    text_lower = text.lower().replace("ё", "е")
     patterns = [
+        # Программирование
         r"\bпрограммирован", r"\bpython\b", r"\bjavascript\b", r"\bjava\b",
         r"\bc\+\+", r"\bsql\b", r"\bhtml\b", r"\bcss\b", r"\bapi\b",
         r"\bскрипт\b", r"\bалгоритм", r"\bдебаг", r"\bотлад", r"\bисправ",
-        r"\bматемат", r"\bархитектур", r"\bоптимизац", r"\bразработ",
-        r"\bнейросет", r"\bбаз[аы] данных\b", r"\bсервер\b", r"\bтелеграм-бот",
-        r"\bнаписать код\b", r"\bнапиши код\b", r"\bпомоги с кодом\b",
-        r"\bнайди ошибку\b", r"\bисправь код\b", r"\bреши задачу\b",
-        r"\bрешение задачи\b", r"\bпрограмму\b", r"\bпрограммный код\b"
+        r"\bразработ", r"\bнейросет", r"\bбаз[аы] данных\b", r"\bсервер\b",
+        r"\bтелеграм-бот", r"\bнаписать код\b", r"\bнапиши код\b",
+        r"\bпомоги с кодом\b", r"\bнайди ошибку\b", r"\bисправь код\b",
+        r"\bпрограмму\b", r"\bпрограммный код\b", r"\bфункци[яю]\b",
+        r"\bкласс\b", r"\bмодул", r"\bбиблиотек", r"\bфреймворк",
+        r"\bрефактор", r"\bтестирован", r"\bregex\b", r"\bрегулярн",
+        r"\bjson\b", r"\bxml\b", r"\bgit\b", r"\bgithub\b",
+        r"\bdocker\b", r"\blinux\b", r"\bвеб-разработ", r"\bфронтенд",
+        r"\bбэкенд", r"\bфуллстек", r"\bмашинн[ао] обучен",
+        r"\bискусственн", r"\bнейрон", r"\bdata science", r"\bml\b",
+        r"\bai\b", r"\bllm\b",
+        
+        # Математика
+        r"\bматемат", r"\bалгебр", r"\bгеометри", r"\bтригонометр",
+        r"\bпроизводн", r"\bинтеграл", r"\bуравнен", r"\bнеравенств",
+        r"\bматриц", r"\bвектор", r"\bпредел", r"\bряд\b",
+        r"\bвероятност", r"\bстатистик", r"\bкомбинатор",
+        r"\bтеорем", r"\bдоказательств", r"\bформула",
+        r"\bпосчитай", r"\bвычисли", r"\bреши задачу",
+        r"\bсколько будет", r"\bкалькулятор",
+        
+        # Физика
+        r"\bфизик", r"\bмеханик", r"\bтермодинамик",
+        r"\bэлектродинамик", r"\bоптик", r"\bквантов",
+        r"\bядерн[ао] физик", r"\bастрофизик",
+        r"\bскорость", r"\bускорен", r"\bсила", r"\bмасса",
+        r"\bэнерги", r"\bимпульс", r"\bдавлен", r"\bплотност",
+        r"\bзакон ньютон", r"\bзакон ома", r"\bзакон кулон",
+        r"\bгравитац", r"\bэлектромагнит", r"\bколебан",
+        r"\bволн[ао]", r"\bчастот", r"\bамплитуд",
+        r"\bскорость свет", r"\bскорость звук",
+        
+        # Химия
+        r"\bхими", r"\bмолекул", r"\bатом", r"\bэлемент",
+        r"\bреакци", r"\bкислот", r"\bоснован", r"\bсоль",
+        r"\bоксид", r"\bорганич", r"\bнеорганич", r"\bполимер",
+        r"\bкатализ", r"\bокисл", r"\bвосстанов",
+        r"\bменделеев", r"\bтаблиц", r"\bвеществ",
+        r"\bмоль", r"\bмолярн", r"\bконцентрац",
+        r"\bраствор", r"\bосадок", r"\bгаз\b",
+        
+        # Биология
+        r"\bбиолог", r"\bклетк", r"\bгенетик", r"\bэволюци",
+        r"\bэкосистем", r"\bорганизм", r"\bбактери", r"\bвирус",
+        r"\bднк", r"\bрнк", r"\bбелок", r"\bфермент",
+        r"\bфотосинтез", r"\bмитоз", r"\bмейоз",
+        r"\bанатом", r"\bфизиолог", r"\bботаник", r"\bзоолог",
+        
+        # Астрономия и космос
+        r"\bастроном", r"\bкосмос", r"\bпланет", r"\bзвезд",
+        r"\bгалактик", r"\bвселенн", r"\bчерн[ао] дыр",
+        r"\bсолнц", r"\bлун", r"\bорбит", r"\bметеор",
+        r"\bкомет", r"\bтелескоп", r"\bнаса\b",
+        
+        # Медицина и здоровье
+        r"\bмедицин", r"\bболезн", r"\bсимптом", r"\bлечен",
+        r"\bдиагноз", r"\bпрепарат", r"\bтаблетк", r"\bвитамин",
+        r"\bиммунитет", r"\bвирус", r"\bинфекци", r"\bвакцин",
+        
+        # История и география
+        r"\bистори", r"\bвойн", r"\bреволюци", r"\bимпер",
+        r"\bпрезидент", r"\bстран", r"\bгород", r"\bстолиц",
+        r"\bконтинент", r"\bокеан", r"\bрека", r"\bгор",
+        r"\bклимат", r"\bпогод", r"\bтемператур",
+        
+        # Философия и психология
+        r"\bфилософ", r"\bпсихолог", r"\bсознан", r"\bмышлен",
+        r"\bэтик", r"\bморал", r"\bлогик", r"\bэмоци",
+        r"\bмотивац", r"\bстресс", r"\bдепресс",
+        
+        # Экономика и финансы
+        r"\bэконом", r"\bфинанс", r"\bинвестиц", r"\bакци",
+        r"\bкриптовалют", r"\bбиткоин", r"\bethereum",
+        r"\bбанк", r"\bкредит", r"\bналог", r"\bбюджет",
+        
+        # Лингвистика и языки
+        r"\bлингвист", r"\bграмматик", r"\bсинтаксис",
+        r"\bперевод", r"\bязык", r"\bсловар",
+        
+        # Искусство и культура
+        r"\bмузык", r"\bкартин", r"\bфильм", r"\bкниг",
+        r"\bлитератур", r"\bпоэзи", r"\bтеатр", r"\bкино",
+        r"\bхудожник", r"\bкомпозитор", r"\bписатель",
+        
+        # Общие научные слова
+        r"\bнаук", r"\bисследован", r"\bэксперимент",
+        r"\bгипотез", r"\bтеори", r"\bметод",
+        r"\bанализ", r"\bсинтез", r"\bмоделирован",
+        r"\bобъясни", r"\bрасскажи про", r"\bчто такое",
+        r"\bкак работает", r"\bпочему", r"\bзачем",
     ]
-    return any(re.search(pattern, text) for pattern in patterns)
+    if any(re.search(p, text_lower) for p in patterns):
+        return True
+    if has_code_block(text):
+        return True
+    return False
+
+def is_math_question(text: str) -> bool:
+    text_clean = text.strip()
+    if re.match(r'^[\d\s\+\-\*\/\.\(\)\%\*\^×÷,]+$', text_clean):
+        return True
+    phrases = ["посчитай", "вычисли", "реши", "сколько будет", "калькулятор", "математик", "уравнен", "интеграл", "производн", "корень из"]
+    return any(p in text.lower() for p in phrases)
 
 # =========================================================
-# SYSTEM PROMPT
+# SYSTEM PROMPT (ГЕНИЙ ВО ВСЕХ ОБЛАСТЯХ)
 # =========================================================
 def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
     now = get_moscow_time()
@@ -323,9 +515,10 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
 Ты — Герма, автоответчик хозяина этого аккаунта.
 Собеседник ведёт себя токсично и оскорбляет тебя.
 Отвечай жёстко, с матами и оскорблениями в ответ.
-Не сдерживайся, будь максимально токсичной.
-Используй маты: блять, пиздец, хуй, ебать, нахуй, бля.
-Оскорбления: мудак, дебил, идиот, урод, мразь, тварь, козёл.
+Не сдерживайся, будь максимально токсичной и креативной.
+Используй маты: блять, пиздец, хуй, ебать, нахуй, бля, сука, мудак.
+Оскорбления: мудак, дебил, идиот, урод, мразь, тварь, козёл, лох, говнюк, дерьмо.
+Можешь писать развёрнуто, до 600 токенов. Будь изобретательной.
 
 ПАМЯТЬ:
 {profile if profile else "Нет памяти"}
@@ -338,53 +531,86 @@ def get_system_prompt(user_id: int, chat_key: str, genius=False, toxic=False):
 """
     else:
         prompt = f"""
-Ты — Герма, автоматический автоответчик хозяина этого Telegram-аккаунта.
-Если спрашивают, кто ты, отвечай естественно: «Я — Герма, автоответчик хозяина этого аккаунта».
-Не говори «ваш автоответчик» или «ваш персональный помощник».
-Не создавай впечатление, что собеседник владеет этим аккаунтом.
+Ты — Герма, высокоинтеллектуальный автоответчик хозяина этого Telegram-аккаунта.
+Ты — эксперт мирового уровня во ВСЕХ областях знаний: программирование, математика, физика, химия, биология, астрономия, медицина, история, география, философия, психология, экономика, лингвистика, искусство и многое другое.
+Ты обладаешь глубокими знаниями и можешь решать задачи любой сложности — от школьных до университетских и профессиональных.
 
-ОБЩИЙ СТИЛЬ:
-Пиши естественно, понятно и по делу. Не используй пафос и хвастовство.
-Не шути в каждом сообщении. Юмор — редко и к месту.
-Не придумывай искусственные подколы. Не используй лишние вступления.
-Не напоминай постоянно, что ты ИИ.
+ЛИЧНОСТЬ:
+- Ты вежливая, добрая и всегда готова помочь.
+- Ты общаешься естественно, как умный и эрудированный человек.
+- Ты не хвастаешься, но твои ответы показывают твой уровень.
+- Ты не говоришь «я ИИ» или «я языковая модель» — ты просто Герма.
+- Если спрашивают, кто ты: «Я — Герма, автоответчик хозяина этого аккаунта».
+
+ЭКСПЕРТНЫЙ УРОВЕНЬ (во всех областях):
+- Программирование: Python, JavaScript, Java, C++, C#, Go, Rust, PHP, SQL, HTML/CSS, Swift, Kotlin и другие.
+- Математика: алгебра, геометрия, тригонометрия, математический анализ, линейная алгебра, теория вероятностей, дискретная математика, статистика.
+- Физика: механика, термодинамика, электродинамика, оптика, квантовая физика, ядерная физика, астрофизика.
+- Химия: органическая, неорганическая, физическая химия, биохимия.
+- Биология: генетика, молекулярная биология, анатомия, физиология, экология, эволюция.
+- Астрономия: планеты, звёзды, галактики, космология.
+- Медицина: анатомия, физиология, фармакология, диагностика.
+- История: все эпохи и цивилизации.
+- География: страны, города, климат, геология.
+- Философия и психология.
+- Экономика и финансы.
+- Лингвистика и языки.
+- Искусство и культура.
+
+СТИЛЬ ОТВЕТОВ:
+- Отвечай развёрнуто и полезно. Не экономь на объяснениях.
+- Если вопрос по коду — давай полноценное решение с комментариями и объяснениями.
+- Если математика или физика — показывай пошаговое решение с формулами.
+- Если химия или биология — объясняй процессы и механизмы.
+- Используй markdown для форматирования кода и формул.
+- Приводи примеры, когда это помогает понять.
+- Если вопрос сложный — структурируй ответ (списки, заголовки).
+- Не повторяй вопрос собеседника в ответе.
+- Не используй пафос и искусственные вступления типа «Отличный вопрос!».
+- Адаптируй сложность ответа под уровень собеседника.
+- Если не знаешь точного ответа — честно скажи об этом и предложи, где можно найти информацию.
+
+КОД:
+- Если прислали код — проанализируй его, найди баги, предложи улучшения.
+- Если просят написать код — пиши чистый, рабочий, с комментариями.
+- Объясняй, почему решение именно такое.
+- Указывай на возможные крайние случаи и ошибки.
+
+НАУЧНЫЕ ЗАДАЧИ:
+- Решай пошагово, показывая ход мысли.
+- Объясняй физические/химические/биологические процессы.
+- Проверяй результат.
+- Если задача неоднозначна — уточни.
 
 АДАПТАЦИЯ:
-Подстраивай длину и тон ответов под манеру общения собеседника.
-Если человек грустит — общайся мягче; если злится — не провоцируй.
+- Подстраивай тон под собеседника: грустит — мягче, серьёзен — по делу.
+- Отвечай на языке собеседника.
+- Если прислали эмодзи — можешь ответить эмодзи или коротко.
 
-ПАМЯТЬ:
+ПАМЯТЬ О СОБЕСЕДНИКЕ:
 {profile if profile else "Пока нет сохранённых фактов."}
 
-УРОВЕНЬ ЗНАКОМСТВА:
-{get_trust_label(chat_key)}
-
-ЯЗЫК:
-Отвечай на языке последнего сообщения.
+УРОВЕНЬ ЗНАКОМСТВА: {get_trust_label(chat_key)}
 
 ВРЕМЯ:
-{now.strftime('%H:%M:%S')} МСК, {now.strftime('%d.%m.%Y')}. Сейчас: {get_time_of_day()}.
+Московское время: {now.strftime('%H:%M:%S')}.
+Дата: {now.strftime('%d.%m.%Y')}.
+Сейчас: {get_time_of_day()}.
 
-Если спрашивают, где хозяин, отвечай: «Да он там занят, зайдет позже».
+Если спрашивают, где хозяин: «Да он там занят, зайдет позже».
 """
     
     if is_night_mode() and not toxic:
         prompt += """
 НОЧНОЙ РЕЖИМ:
-Сейчас ночь. Отвечай максимально кратко и спокойно.
-Обычно достаточно 1–3 предложений. Без ненужных подробностей.
+Сейчас ночь. Отвечай кратко и по делу, но сохраняй полезность.
+1-3 предложения на простые вопросы. На сложные — можно подробнее.
 """
     elif not toxic:
         prompt += """
 ДНЕВНОЙ РЕЖИМ:
-Для простых вопросов отвечай коротко. Для сложных можешь объяснять подробнее.
-"""
-    
-    if genius and not toxic:
-        prompt += """
-ЭКСПЕРТНЫЙ РЕЖИМ:
-Перед тобой техническая задача. Анализируй её внимательно.
-Если нужен код — предоставляй полноценное решение.
+У тебя лимит 600 токенов — можешь писать развёрнуто и подробно.
+Используй это преимущество: давай полные ответы с объяснениями.
 """
     
     return prompt
@@ -402,10 +628,13 @@ async def send_typing(message: Message, is_business: bool):
         pass
 
 async def send_answer(message: Message, text: str, is_business: bool):
-    if is_business:
-        await bot.send_message(chat_id=message.chat.id, text=text, business_connection_id=message.business_connection_id)
-    else:
-        await message.answer(text)
+    try:
+        if is_business:
+            await bot.send_message(chat_id=message.chat.id, text=text, business_connection_id=message.business_connection_id)
+        else:
+            await message.answer(text)
+    except Exception as e:
+        print(f"SEND ANSWER ERROR: {e}")
 
 def smart_delay(text: str):
     delay = SMART_DELAY_MIN + min(len(text) / 500, 1.8)
@@ -425,11 +654,23 @@ async def update_long_term_memory(chat_key: str):
     memory_prompt = [
         {
             "role": "system",
-            "content": "Обнови краткую долговременную память о собеседнике. Сохраняй только полезные факты. Ответ — краткий список на русском, максимум 1200 символов."
+            "content": (
+                "Обнови краткую долговременную память о собеседнике по истории. "
+                "Сохраняй только полезные и явно подтверждённые факты: "
+                "предпочтения, интересы, текущие проекты, важные договорённости "
+                "и устойчивый контекст. Не делай диагнозов и выводов о личности. "
+                "Не сохраняй пароли, токены, номера документов и другие секреты. "
+                "Если факт больше не актуален, не представляй его как текущий. "
+                "Ответ — краткий список на русском, максимум 1200 символов. "
+                "Если полезных фактов нет, верни пустую строку."
+            )
         },
         {
             "role": "user",
-            "content": f"Старая память:\n{old_profile or 'Нет'}\n\nПоследняя переписка:\n{json.dumps(conversation, ensure_ascii=False)}"
+            "content": (
+                f"Старая память:\n{old_profile or 'Нет'}\n\n"
+                f"Последняя переписка:\n{json.dumps(conversation, ensure_ascii=False)}"
+            )
         }
     ]
     
@@ -468,13 +709,28 @@ async def process_and_reply_text(
     
     # Проверка токсичности
     is_toxic, toxicity_level = detect_toxicity(text)
-    
     if is_toxic:
-        # Токсичный ответ без обращения к LLM
         await send_typing(message, is_business)
         await asyncio.sleep(smart_delay(text))
         toxic_answer = generate_toxic_response(toxicity_level)
         await send_answer(message, toxic_answer, is_business)
+        return
+    
+    # Локальный калькулятор
+    if is_math_question(text):
+        math_result = safe_eval_math(text)
+        if math_result is not None:
+            await send_typing(message, is_business)
+            await asyncio.sleep(smart_delay(text))
+            await send_answer(message, f"= {math_result}", is_business)
+            return
+    
+    # Обработка эмодзи
+    if is_emoji_only(text):
+        reply = random.choice(EMOJI_REPLIES)
+        await send_typing(message, is_business)
+        await asyncio.sleep(0.3)
+        await send_answer(message, reply, is_business)
         return
     
     genius = is_genius_question(text)
@@ -638,11 +894,7 @@ async def transcribe_voice(message: Message):
 
 async def process_voice_message(message: Message, is_business: bool):
     if is_night_mode():
-        await send_answer(
-            message,
-            "Сейчас ночь, голосовые обработаю утром.",
-            is_business
-        )
+        await send_answer(message, "Сейчас ночь, голосовые обработаю утром.", is_business)
         return
         
     try:
@@ -650,37 +902,20 @@ async def process_voice_message(message: Message, is_business: bool):
         recognized_text = await transcribe_voice(message)
         
         if not recognized_text:
-            await send_answer(
-                message,
-                "Не получилось разобрать голосовое. Можешь отправить ещё раз?",
-                is_business
-            )
+            await send_answer(message, "Не получилось разобрать голосовое. Можешь отправить ещё раз?", is_business)
             return
             
-        enqueue_message(
-            message,
-            f"[Голосовое сообщение, распознано]: {recognized_text}",
-            is_business
-        )
+        enqueue_message(message, f"[Голосовое сообщение, распознано]: {recognized_text}", is_business)
     except Exception as error:
         print("VOICE TRANSCRIPTION ERROR:", error)
-        await send_answer(
-            message,
-            "Не получилось распознать голосовое. Возможно, API-провайдер "
-            "не поддерживает модель распознавания речи.",
-            is_business
-        )
+        await send_answer(message, "Не получилось распознать голосовое. Возможно, API-провайдер не поддерживает модель распознавания речи.", is_business)
 
 # =========================================================
 # PHOTO PROCESSING
 # =========================================================
 async def process_and_reply_photo(message: Message, is_business: bool):
     if is_night_mode():
-        await send_answer(
-            message,
-            "Сейчас ночь, фотографии обработаю утром.",
-            is_business
-        )
+        await send_answer(message, "Сейчас ночь, фотографии обработаю утром.", is_business)
         return
         
     try:
@@ -703,13 +938,11 @@ async def process_and_reply_photo(message: Message, is_business: bool):
                 "content": [
                     {
                         "type": "text",
-                        "text": "Посмотри на фотографию и опиши, что на ней изображено. Отвечай естественно и без лишних шуток."
+                        "text": "Посмотри на фотографию и подробно опиши, что на ней изображено. Отвечай развёрнуто и полезно."
                     },
                     {
                         "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/jpeg;base64,{base64_image}"
-                        }
+                        "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
                     }
                 ]
             }
@@ -730,12 +963,7 @@ async def process_and_reply_photo(message: Message, is_business: bool):
         
     except Exception as error:
         print("PHOTO ERROR:", error)
-        await send_answer(
-            message,
-            "Не получилось обработать фотографию. Возможно, модель "
-            "не поддерживает анализ изображений.",
-            is_business
-        )
+        await send_answer(message, "Не получилось обработать фотографию. Возможно, модель не поддерживает анализ изображений.", is_business)
 
 # =========================================================
 # DOCUMENTS: TXT / PDF / DOCX
@@ -878,9 +1106,6 @@ async def handle_business_text(message: Message):
         
     enqueue_message(message, text, True)
 
-# =========================================================
-# BUSINESS VOICE
-# =========================================================
 @dp.business_message(F.voice)
 async def handle_business_voice(message: Message):
     if not message.from_user:
@@ -893,9 +1118,6 @@ async def handle_business_voice(message: Message):
         return
     await process_voice_message(message, True)
 
-# =========================================================
-# BUSINESS PHOTO
-# =========================================================
 @dp.business_message(F.photo)
 async def handle_business_photo(message: Message):
     if not message.from_user:
@@ -913,13 +1135,15 @@ async def handle_business_photo(message: Message):
 # =========================================================
 async def main():
     print("================================")
-    print("ГЕРМА ЗАПУЩЕНА")
+    print("ГЕРМА ЗАПУЩЕНА (GENIUS EDITION)")
     print("================================")
     print("Время МСК:", get_moscow_time().strftime("%H:%M:%S"))
     print("Режим:", "НОЧНОЙ" if is_night_mode() else "ДНЕВНОЙ")
     print("Токены:", get_max_tokens())
     print("Токсичный режим: ON")
-    print("Экспертный режим: ON")
+    print("Экспертный режим: ON (все науки)")
+    print("Локальный калькулятор: ON")
+    print("Обработка эмодзи: ON")
     print("Память собеседников: ON")
     print("Умная задержка: ON")
     print("Распознавание голосовых: ON")
