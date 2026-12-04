@@ -6,7 +6,6 @@ import json
 import base64
 import random
 import math
-import operator
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
@@ -261,7 +260,7 @@ def has_code_block(text: str) -> bool:
     return bool(CODE_BLOCK_PATTERN.search(text)) or bool(INLINE_CODE_PATTERN.search(text))
 
 # =========================================================
-# PERSISTENCE
+# PERSISTENCE & MIGRATION
 # =========================================================
 def load_json(path: Path):
     if not path.exists():
@@ -284,6 +283,7 @@ def save_json(path: Path, data):
         print(f"Не удалось сохранить {path}:", error)
 
 def migrate_history_keys():
+    """Убирает пробелы в ключах истории (баг из старых версий)."""
     keys_to_fix = [k for k in history.keys() if k != k.strip()]
     for old_key in keys_to_fix:
         new_key = old_key.strip()
@@ -786,7 +786,7 @@ async def process_and_reply_text(
         )
 
 # =========================================================
-# FLOOD PROTECTION / MESSAGE QUEUE
+# FLOOD PROTECTION / MESSAGE QUEUE (ИСПРАВЛЕННАЯ)
 # =========================================================
 def is_business_allowed(message: Message):
     if not message.business_connection_id:
