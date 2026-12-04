@@ -1,25 +1,34 @@
+import asyncio
 import os
 import threading
-import asyncio
 from flask import Flask
-from bot import dp, bot
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = Flask(__name__)
 
-@app.route('/')
-def home():
-    return "Bot is running", 200
-
-@app.route('/health')
+@app.route("/")
 def health():
-    return "OK", 200
+    return {"status": "ok", "message": "Герма работает"}
+
+@app.route("/health")
+def healthcheck():
+    return {"alive": True}
 
 def run_bot():
-    asyncio.run(dp.start_polling(bot, allowed_updates=["message", "business_message"]))
+    """Запускает бота в главном потоке"""
+    from bot import main
+    asyncio.run(main())
+
+def run_flask():
+    """Запускает Flask в отдельном потоке"""
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 10000)))
 
 if __name__ == "__main__":
-    t = threading.Thread(target=run_bot)
-    t.start()
+    # Flask в фоновом потоке
+    flask_thread = threading.Thread(target=run_flask, daemon=True)
+    flask_thread.start()
     
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    # Бот в главном потоке (правильно!)
+    run_bot()
