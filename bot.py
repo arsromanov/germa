@@ -28,6 +28,15 @@ MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-120b")
 VISION_MODEL = os.getenv("VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
 AUDIO_MODEL = os.getenv("AUDIO_MODEL", "whisper-large-v3-turbo")
 
+VISION_CANDIDATES = [
+    VISION_MODEL,
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.2-90b-vision-preview",
+    "llama-3.2-11b-vision-preview",
+]
+_working_vision = None
+
 MSK = timezone(timedelta(hours=3))
 
 DAY_TOKENS = 400
@@ -295,7 +304,7 @@ def is_spam(message, text):
     return False
 
 
-# ============================ EMOJI ============================
+# ============================ EMOJI (РАБОТАЕТ, НЕ ТРОГАТЬ) ============================
 EMOJI_RE = re.compile(
     "["
     "\U0001F000-\U0001FAFF"
@@ -540,6 +549,29 @@ async def ai_complete(messages, temperature, max_tokens, allow_retry=True):
     return (resp.choices[0].message.content or "").strip()
 
 
+# ============================ VISION (АВТОПОДБОР) ============================
+async def vision_complete(messages, max_tokens):
+    global _working_vision
+    order = [_working_vision] + [m for m in VISION_CANDIDATES if m != _working_vision]
+    last_err = None
+    for name in order:
+        if not name:
+            continue
+        try:
+            resp = await client.chat.completions.create(
+                model=name, messages=messages,
+                temperature=0.7, max_tokens=max_tokens)
+            _working_vision = name
+            print(f"[VISION] рабочая модель: {name}")
+            return resp
+        except Exception as e:
+            last_err = e
+            print(f"[VISION] {name} не подошла: {type(e).__name__}")
+            if "404" not in str(e) and "NotFound" not in type(e).__name__:
+                raise
+    raise last_err
+
+
 # ============================ MEMORY ============================
 async def update_memory(key):
     msgs = get_history(key)
@@ -719,16 +751,15 @@ async def process_photo(message, is_business):
         b64 = base64.b64encode(raw).decode()
         key = get_chat_key(message, is_business)
         cap = message.caption or "Что тут? Коротко и по-человечески."
-        resp = await client.chat.completions.create(
-            model=VISION_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt(key, is_business, False)},
-                {"role": "user", "content": [
-                    {"type": "text", "text": cap},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                ]},
-            ],
-            temperature=0.7, max_tokens=get_max_tokens())
+
+        resp = await vision_complete([
+            {"role": "system", "content": system_prompt(key, is_business, False)},
+            {"role": "user", "content": [
+                {"type": "text", "text": cap},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+            ]},
+        ], get_max_tokens())
+
         ans = (resp.choices[0].message.content or "").strip()
         u = getattr(resp, "usage", None)
         if u:
@@ -919,7 +950,7 @@ async def main():
     print("=" * 40)
     print("ГЕРМА")
     print("текст:", MODEL)
-    print("фото:", VISION_MODEL)
+    print("фото:", VISION_MODEL, "| кандидатов:", len(VISION_CANDIDATES))
     print("голос:", AUDIO_MODEL)
     print("ответ:", get_max_tokens(), "токенов | пауза:", MIN_API_GAP, "с")
     print("бюджет сегодня:", budget.get("tokens", 0), "/", DAILY_BUDGET)
