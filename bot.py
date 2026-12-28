@@ -43,7 +43,7 @@ MIN_API_GAP = 10.0
 MIN_VISION_GAP = 25.0
 DAILY_BUDGET = 185000
 
-SESSION_TTL = 3600  # час молчания = память стирается
+SESSION_TTL = 3600
 
 NIGHT_START, NIGHT_END = 23, 8
 MAX_HISTORY = 15
@@ -125,6 +125,13 @@ trust_stats = load_json(TRUST_FILE)
 disabled_chats = set(load_json(DISABLED_FILE).get("chats", []))
 budget = load_json(BUDGET_FILE) or {"date": "", "tokens": 0}
 last_seen = load_json(SEEN_FILE)
+
+OWNER_ONLY_FILE = Path("herma_owner_only.json")
+owner_only_chats = set(load_json(OWNER_ONLY_FILE).get("chats", []))
+
+
+def save_owner_only():
+    save_json(OWNER_ONLY_FILE, {"chats": sorted(owner_only_chats)})
 
 
 def save_history():
@@ -364,7 +371,7 @@ EMOJI_REPLIES = [
     "😊", "👍", "❤️", "🔥", "✨", "🎉", "💯", "😄",
     "🙌", "💪", "🌟", "😎", "🤔", "👀", "💡", "🚀",
     "😂", "🥰", "😍", "🤩", "😇", "🤗", "💖", "⭐",
-    "🫡", "😏", "🙃", "",
+    "🫡", "😏", "🙃", "😌",
 ]
 
 
@@ -794,7 +801,7 @@ def business_allowed(message):
     if not message.business_connection_id:
         return False
     cid = message.chat.id
-    if cid in disabled_chats or cid in dead_chats:
+    if cid in disabled_chats or cid in dead_chats or cid in owner_only_chats:
         return False
     last = owner_last_active.get(cid)
     if last is not None and get_moscow_time().timestamp() - last < PAUSE_TIME:
@@ -891,7 +898,6 @@ async def process_photo(message, is_business):
         if u:
             budget_add(getattr(u, "total_tokens", 0))
 
-        # фото тоже попадает в память диалога
         msgs = get_history(key)
         add_to_history(msgs, "user", "[фото] " + (message.caption or ""))
         add_to_history(msgs, "assistant", ans or "не разглядела")
@@ -946,6 +952,46 @@ async def process_doc(message, is_business):
         await send_answer(message, "Файл не прочитался.", is_business)
 
 
+# ============================ GROUPS: только owner !герма, ответ в тот же чат ============================
+@dp.message(F.chat.type.in_({"group", "supergroup"}))
+async def group_guard(m: Message):
+    if not m.from_user or m.from_user.id != OWNER_ID:
+        return
+    text = (m.text or "").strip()
+    if not text.lower().startswith("!герма"):
+        return
+    question = text[6:].strip()
+    if not question:
+        return
+
+    key = get_chat_key(m, False)
+    session_tick(key)
+    genius = is_genius(question)
+    msgs = get_history(key)
+    add_to_history(msgs, "user", question)
+    payload = [{"role": "system", "content": system_prompt(key, False, genius)}] + api_history(key)
+
+    try:
+        answer = await ai_complete(payload, 0.4 if genius else 1.0, get_max_tokens())
+        if not answer or is_duplicate(key, answer):
+            answer = await ai_complete(
+                payload + [{"role": "system", "content": "Ответь иначе, не повторяйся."}],
+                1.1, get_max_tokens())
+        if not answer:
+            answer = "Не догнала. Переформулируй?"
+        recent_answers[key].append(answer)
+        add_to_history(msgs, "assistant", answer)
+        save_history()
+    except Exception as e:
+        print("GROUP AI FAIL:", repr(e))
+        answer = "Затык с мозгами. Попробуй позже."
+
+    try:
+        await m.reply(answer)
+    except Exception as e:
+        print("GROUP SEND FAIL:", repr(e))
+
+
 # ============================ COMMANDS ============================
 @dp.message(F.text == "/start")
 async def cmd_start(m: Message):
@@ -984,12 +1030,13 @@ async def cmd_budget(m: Message):
                    f"Осталось: {budget_left()}\n"
                    f"Рабочая vision-модель: {_working_vision or 'ещё не найдена'}\n"
                    f"Активных сессий: {len(last_seen)}\n"
+                   f"Только хозяин: {len(owner_only_chats)}\n"
                    f"Мёртвых чатов: {len(dead_chats)}\n"
                    f"Выключено: {len(disabled_chats)}")
 
 
-# ============================ PERSONAL ============================
-@dp.message(F.text)
+# ============================ PERSONAL (только личка) ============================
+@dp.message(F.chat.type == "private", F.text)
 async def personal_text(m: Message):
     if not m.from_user or m.text.startswith("/"):
         return
@@ -1004,19 +1051,19 @@ async def personal_text(m: Message):
     enqueue(m, text, False)
 
 
-@dp.message(F.voice)
+@dp.message(F.chat.type == "private", F.voice)
 async def personal_voice(m: Message):
     if m.from_user and rate_ok(m.from_user.id):
         await process_voice(m, False)
 
 
-@dp.message(F.photo)
+@dp.message(F.chat.type == "private", F.photo)
 async def personal_photo(m: Message):
     if m.from_user and rate_ok(m.from_user.id):
         await process_photo(m, False)
 
 
-@dp.message(F.document)
+@dp.message(F.chat.type == "private", F.document)
 async def personal_doc(m: Message):
     if m.from_user and rate_ok(m.from_user.id):
         await process_doc(m, False)
@@ -1044,9 +1091,13 @@ async def business_text(m: Message):
             if cl in ["он", "вкл", "старт", "отвечай", "включи"]:
                 disabled_chats.discard(cid)
                 dead_chats.discard(cid)
+                owner_only_chats.discard(cid)
                 save_disabled()
-                await m.answer("Снова на связи.")
+                save_owner_only()
+                await m.answer("Снова на связи, отвечаю всем.")
                 return
+            owner_only_chats.add(cid)
+            save_owner_only()
             await process_text(m, clean or "Привет!", True)
         return
 
@@ -1097,6 +1148,7 @@ async def main():
     print("голос:", AUDIO_MODEL)
     print("ответ:", get_max_tokens(), "токенов | пауза:", MIN_API_GAP, "с")
     print("память: TTL", SESSION_TTL // 60, "мин молчания")
+    print("только хозяин чатов:", len(owner_only_chats))
     print("медиа ночью: разрешено")
     print("бюджет сегодня:", budget.get("tokens", 0), "/", DAILY_BUDGET)
     print("=" * 40)
