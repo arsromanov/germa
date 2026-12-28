@@ -24,6 +24,9 @@ AI_API_KEY = os.getenv("AI_API_KEY")
 AI_BASE_URL = os.getenv("AI_BASE_URL")
 OWNER_ID = int(os.getenv("OWNER_ID", "5833394263"))
 
+OWNER_PREFIX = "!герма"   # личка и бизнес-чаты
+GROUP_PREFIX = "!x"       # только группы
+
 MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-120b")
 VISION_MODEL = os.getenv("VISION_MODEL", "qwen/qwen3.8-27b")
 AUDIO_MODEL = os.getenv("AUDIO_MODEL", "whisper-large-v3-turbo")
@@ -176,6 +179,14 @@ def sanitize():
 
 
 sanitize()
+
+
+# ============================ COMMAND PARSER ============================
+def parse_command(text, prefix):
+    low = (text or "").lower().strip()
+    if low.startswith(prefix):
+        return (text or "").strip()[len(prefix):].strip()
+    return None
 
 
 # ============================ SESSION MEMORY (TTL 1 час) ============================
@@ -952,18 +963,16 @@ async def process_doc(message, is_business):
         await send_answer(message, "Файл не прочитался.", is_business)
 
 
-# ============================ GROUPS: только owner, ответ в ту же группу ============================
+# ============================ GROUPS: только owner, префикс !x ============================
 @dp.message(F.chat.type.in_({"group", "supergroup"}))
 async def group_guard(m: Message):
-    # в группах реагируем ТОЛЬКО на !герма от владельца, всё остальное игнор
     if not m.from_user or m.from_user.id != OWNER_ID:
         return
-    text = (m.text or "").strip()
-    if not text.lower().startswith("!герма"):
+    question = parse_command(m.text, GROUP_PREFIX)
+    if question is None:
         return
-    question = text[6:].strip()
     if not question:
-        return
+        question = "Привет"
 
     key = get_chat_key(m, False)
     session_tick(key)
@@ -987,7 +996,6 @@ async def group_guard(m: Message):
         print("GROUP AI FAIL:", repr(e))
         answer = "Затык с мозгами. Попробуй позже."
 
-    # ответ в ту же группу, реплаем на сообщение владельца
     try:
         await m.reply(answer)
     except Exception as e:
@@ -1037,14 +1045,15 @@ async def cmd_budget(m: Message):
                    f"Выключено: {len(disabled_chats)}")
 
 
-# ============================ PERSONAL (только личка) ============================
+# ============================ PERSONAL (только личка, префикс !герма) ============================
 @dp.message(F.chat.type == "private", F.text)
 async def personal_text(m: Message):
     if not m.from_user or m.text.startswith("/"):
         return
     text = m.text
-    if text.lower().startswith("!герма"):
-        text = text[6:].strip() or "Привет"
+    parsed = parse_command(text, OWNER_PREFIX)
+    if parsed is not None:
+        text = parsed or "Привет"
     if is_spam(m, text):
         return
     if not rate_ok(m.from_user.id):
@@ -1071,7 +1080,7 @@ async def personal_doc(m: Message):
         await process_doc(m, False)
 
 
-# ============================ BUSINESS ============================
+# ============================ BUSINESS (префикс !герма) ============================
 @dp.business_message(F.text)
 async def business_text(m: Message):
     if not m.from_user:
@@ -1082,8 +1091,8 @@ async def business_text(m: Message):
 
     if m.from_user.id == OWNER_ID:
         owner_last_active[cid] = get_moscow_time().timestamp()
-        if low.startswith("!герма"):
-            clean = text[6:].strip()
+        clean = parse_command(text, OWNER_PREFIX)
+        if clean is not None:
             cl = clean.lower()
             if cl in ["офф", "стоп", "выкл", "выключи", "не отвечай"]:
                 disabled_chats.add(cid)
@@ -1148,6 +1157,7 @@ async def main():
     print("текст:", MODEL)
     print("фото:", VISION_MODEL, "| кандидатов:", len(VISION_CANDIDATES))
     print("голос:", AUDIO_MODEL)
+    print("префиксы: личка/бизнес =", OWNER_PREFIX, "| группы =", GROUP_PREFIX)
     print("ответ:", get_max_tokens(), "токенов | пауза:", MIN_API_GAP, "с")
     print("память: TTL", SESSION_TTL // 60, "мин молчания")
     print("только хозяин чатов:", len(owner_only_chats))
