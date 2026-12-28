@@ -25,15 +25,13 @@ AI_BASE_URL = os.getenv("AI_BASE_URL")
 OWNER_ID = int(os.getenv("OWNER_ID", "5833394263"))
 
 MODEL = os.getenv("AI_MODEL", "openai/gpt-oss-120b")
-VISION_MODEL = os.getenv("VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
+VISION_MODEL = os.getenv("VISION_MODEL", "qwen/qwen3.8-27b")
 AUDIO_MODEL = os.getenv("AUDIO_MODEL", "whisper-large-v3-turbo")
 
 VISION_CANDIDATES = [
     VISION_MODEL,
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "llama-3.2-90b-vision-preview",
-    "llama-3.2-11b-vision-preview",
+    "qwen/qwen3.8-27b",
+    "meta-models/muse-spark-open",
 ]
 _working_vision = None
 
@@ -42,6 +40,7 @@ MSK = timezone(timedelta(hours=3))
 DAY_TOKENS = 400
 NIGHT_TOKENS = 200
 MIN_API_GAP = 10.0
+MIN_VISION_GAP = 25.0
 DAILY_BUDGET = 185000
 
 NIGHT_START, NIGHT_END = 23, 8
@@ -89,6 +88,8 @@ last_incoming = {}
 
 api_lock = asyncio.Lock()
 last_api_ts = 0.0
+vision_lock = asyncio.Lock()
+last_vision_ts = 0.0
 budget = {"date": "", "tokens": 0}
 
 
@@ -209,6 +210,11 @@ def get_time_of_day():
 
 def get_max_tokens():
     return NIGHT_TOKENS if is_night_mode() else DAY_TOKENS
+
+
+def get_vision_tokens():
+    # описание картинки не должно обрываться на полуслове ночью
+    return max(get_max_tokens(), 300)
 
 
 # ============================ STORAGE HELPERS ============================
@@ -582,27 +588,49 @@ async def ai_complete(messages, temperature, max_tokens, allow_retry=True):
     return (resp.choices[0].message.content or "").strip()
 
 
-# ============================ VISION (АВТОПОДБОР) ============================
+# ============================ VISION ============================
+async def _vision_call(name, messages, max_tokens):
+    kwargs = {"model": name, "messages": messages,
+              "temperature": 0.7, "max_tokens": max_tokens,
+              "reasoning_effort": "low"}
+    try:
+        return await client.chat.completions.create(**kwargs)
+    except Exception as e:
+        if "reasoning" in str(e).lower():
+            kwargs.pop("reasoning_effort")
+            return await client.chat.completions.create(**kwargs)
+        raise
+
+
 async def vision_complete(messages, max_tokens):
-    global _working_vision
+    global _working_vision, last_vision_ts
+
+    if budget_left() <= 0:
+        raise RuntimeError("DAILY_BUDGET")
+
     order = [_working_vision] + [m for m in VISION_CANDIDATES if m != _working_vision]
     last_err = None
-    for name in order:
-        if not name:
-            continue
+    async with vision_lock:
+        gap = MIN_VISION_GAP - (time.monotonic() - last_vision_ts)
+        if gap > 0:
+            await asyncio.sleep(gap)
         try:
-            resp = await client.chat.completions.create(
-                model=name, messages=messages,
-                temperature=0.7, max_tokens=max_tokens)
-            _working_vision = name
-            print(f"[VISION] рабочая модель: {name}")
-            return resp
-        except Exception as e:
-            last_err = e
-            print(f"[VISION] {name} не подошла: {type(e).__name__}")
-            if "404" not in str(e) and "NotFound" not in type(e).__name__:
-                raise
-    raise last_err
+            for name in order:
+                if not name:
+                    continue
+                try:
+                    resp = await _vision_call(name, messages, max_tokens)
+                    _working_vision = name
+                    print(f"[VISION] рабочая модель: {name}")
+                    return resp
+                except Exception as e:
+                    last_err = e
+                    print(f"[VISION] {name} не подошла: {type(e).__name__}: {e}")
+                    if "404" not in str(e) and "NotFound" not in type(e).__name__:
+                        raise
+            raise last_err
+        finally:
+            last_vision_ts = time.monotonic()
 
 
 # ============================ MEMORY ============================
@@ -783,11 +811,8 @@ def enqueue(message, text, is_business):
     queue_tasks[key] = asyncio.create_task(flush_queue(key))
 
 
-# ============================ VOICE ============================
+# ============================ VOICE (ночью тоже работает) ============================
 async def process_voice(message, is_business):
-    if is_night_mode():
-        await send_answer(message, "Поздно, голосовые утром.", is_business)
-        return
     try:
         await send_typing(message, is_business)
         f = await bot.get_file(message.voice.file_id)
@@ -804,11 +829,8 @@ async def process_voice(message, is_business):
         await send_answer(message, "Голосовое не открылось. Напиши текстом.", is_business)
 
 
-# ============================ PHOTO ============================
+# ============================ PHOTO (ночью тоже работает) ============================
 async def process_photo(message, is_business):
-    if is_night_mode():
-        await send_answer(message, "Ночь, картинки утром.", is_business)
-        return
     try:
         await send_typing(message, is_business)
         f = await bot.get_file(message.photo[-1].file_id)
@@ -823,13 +845,16 @@ async def process_photo(message, is_business):
                 {"type": "text", "text": cap},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
             ]},
-        ], get_max_tokens())
+        ], get_vision_tokens())
 
         ans = (resp.choices[0].message.content or "").strip()
         u = getattr(resp, "usage", None)
         if u:
             budget_add(getattr(u, "total_tokens", 0))
         await send_answer(message, ans or "Не разглядела, пришли получше.", is_business)
+    except RuntimeError as e:
+        if "DAILY_BUDGET" in str(e):
+            await send_answer(message, "Лимит на сегодня исчерпан. Картинки гляну завтра.", is_business)
     except Exception as e:
         print("PHOTO FAIL:", repr(e))
         await send_answer(message, "Картинка не открылась. Опиши словами.", is_business)
@@ -906,6 +931,7 @@ async def cmd_budget(m: Message):
         return
     await m.answer(f"Сегодня: {budget.get('tokens', 0)} / {DAILY_BUDGET} токенов\n"
                    f"Осталось: {budget_left()}\n"
+                   f"Рабочая vision-модель: {_working_vision or 'ещё не найдена'}\n"
                    f"Мёртвых чатов: {len(dead_chats)}\n"
                    f"Выключено: {len(disabled_chats)}")
 
@@ -1018,6 +1044,7 @@ async def main():
     print("фото:", VISION_MODEL, "| кандидатов:", len(VISION_CANDIDATES))
     print("голос:", AUDIO_MODEL)
     print("ответ:", get_max_tokens(), "токенов | пауза:", MIN_API_GAP, "с")
+    print("медиа ночью: разрешено без лимита")
     print("бюджет сегодня:", budget.get("tokens", 0), "/", DAILY_BUDGET)
     print("=" * 40)
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
