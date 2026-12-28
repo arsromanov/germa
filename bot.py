@@ -952,9 +952,10 @@ async def process_doc(message, is_business):
         await send_answer(message, "Файл не прочитался.", is_business)
 
 
-# ============================ GROUPS: только owner !герма, ответ в тот же чат ============================
+# ============================ GROUPS: только owner, ответ в ту же группу ============================
 @dp.message(F.chat.type.in_({"group", "supergroup"}))
 async def group_guard(m: Message):
+    # в группах реагируем ТОЛЬКО на !герма от владельца, всё остальное игнор
     if not m.from_user or m.from_user.id != OWNER_ID:
         return
     text = (m.text or "").strip()
@@ -986,21 +987,22 @@ async def group_guard(m: Message):
         print("GROUP AI FAIL:", repr(e))
         answer = "Затык с мозгами. Попробуй позже."
 
+    # ответ в ту же группу, реплаем на сообщение владельца
     try:
         await m.reply(answer)
     except Exception as e:
         print("GROUP SEND FAIL:", repr(e))
 
 
-# ============================ COMMANDS ============================
-@dp.message(F.text == "/start")
+# ============================ COMMANDS (только личка) ============================
+@dp.message(F.chat.type == "private", F.text == "/start")
 async def cmd_start(m: Message):
     await m.answer("Привет, я Герма.\n\nСпрашивай что угодно — код, математика, физика, "
                    "бытовуха. Могу глянуть фото, послушать голосовое, прочитать pdf.\n\n"
                    "/help — умею\n/reset — забыть разговор")
 
 
-@dp.message(F.text == "/help")
+@dp.message(F.chat.type == "private", F.text == "/help")
 async def cmd_help(m: Message):
     await m.answer("Умею: объяснить тему, написать и разобрать код, решить задачу по шагам, "
                    "посмотреть фото, послушать голосовое, прочитать txt/pdf/docx.\n\n"
@@ -1008,7 +1010,7 @@ async def cmd_help(m: Message):
                    "/reset — очистить историю")
 
 
-@dp.message(F.text == "/reset")
+@dp.message(F.chat.type == "private", F.text == "/reset")
 async def cmd_reset(m: Message):
     k = get_chat_key(m, False)
     history.pop(k, None)
@@ -1022,7 +1024,7 @@ async def cmd_reset(m: Message):
     await m.answer("Забыла. С чистого листа.")
 
 
-@dp.message(F.text == "/budget")
+@dp.message(F.chat.type == "private", F.text == "/budget")
 async def cmd_budget(m: Message):
     if m.from_user.id != OWNER_ID:
         return
