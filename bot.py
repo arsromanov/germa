@@ -43,6 +43,8 @@ MIN_API_GAP = 10.0
 MIN_VISION_GAP = 25.0
 DAILY_BUDGET = 185000
 
+SESSION_TTL = 3600  # час молчания = память стирается
+
 NIGHT_START, NIGHT_END = 23, 8
 MAX_HISTORY = 15
 SEND_HISTORY = 6
@@ -62,6 +64,7 @@ MEMORY_FILE = Path("herma_memory.json")
 TRUST_FILE = Path("herma_trust.json")
 DISABLED_FILE = Path("herma_disabled.json")
 BUDGET_FILE = Path("herma_budget.json")
+SEEN_FILE = Path("herma_seen.json")
 
 if not BOT_TOKEN or not AI_API_KEY:
     raise ValueError("Нет BOT_TOKEN или AI_API_KEY")
@@ -121,6 +124,7 @@ user_memory = load_json(MEMORY_FILE)
 trust_stats = load_json(TRUST_FILE)
 disabled_chats = set(load_json(DISABLED_FILE).get("chats", []))
 budget = load_json(BUDGET_FILE) or {"date": "", "tokens": 0}
+last_seen = load_json(SEEN_FILE)
 
 
 def save_history():
@@ -165,6 +169,38 @@ def sanitize():
 
 
 sanitize()
+
+
+# ============================ SESSION MEMORY (TTL 1 час) ============================
+def expire_session(key):
+    ts = last_seen.get(key)
+    if ts is None:
+        return False
+    try:
+        idle = time.time() - float(ts)
+    except (TypeError, ValueError):
+        idle = SESSION_TTL + 1
+    if idle > SESSION_TTL:
+        history.pop(key, None)
+        user_memory.pop(key, None)
+        recent_answers.pop(key, None)
+        recent_toxic.pop(key, None)
+        memory_counters.pop(key, None)
+        save_history()
+        save_json(MEMORY_FILE, user_memory)
+        print(f"[SESSION] память сброшена по простою {int(idle // 60)} мин: {key}")
+        return True
+    return False
+
+
+def touch_seen(key):
+    last_seen[key] = time.time()
+    save_json(SEEN_FILE, last_seen)
+
+
+def session_tick(key):
+    expire_session(key)
+    touch_seen(key)
 
 
 # ============================ BUDGET ============================
@@ -213,7 +249,6 @@ def get_max_tokens():
 
 
 def get_vision_tokens():
-    # описание картинки не должно обрываться на полуслове ночью
     return max(get_max_tokens(), 300)
 
 
@@ -329,7 +364,7 @@ EMOJI_REPLIES = [
     "😊", "👍", "❤️", "🔥", "✨", "🎉", "💯", "😄",
     "🙌", "💪", "🌟", "😎", "🤔", "👀", "💡", "🚀",
     "😂", "🥰", "😍", "🤩", "😇", "🤗", "💖", "⭐",
-    "🫡", "😏", "🙃", "😌",
+    "🫡", "😏", "🙃", "",
 ]
 
 
@@ -665,6 +700,7 @@ def is_duplicate(key, answer):
 # ============================ TEXT ============================
 async def process_text(message, text, is_business, key=None):
     key = key or get_chat_key(message, is_business)
+    session_tick(key)
 
     if is_exact_time_question(text):
         await send_typing(message, is_business)
@@ -811,8 +847,10 @@ def enqueue(message, text, is_business):
     queue_tasks[key] = asyncio.create_task(flush_queue(key))
 
 
-# ============================ VOICE (ночью тоже работает) ============================
+# ============================ VOICE ============================
 async def process_voice(message, is_business):
+    key = get_chat_key(message, is_business)
+    session_tick(key)
     try:
         await send_typing(message, is_business)
         f = await bot.get_file(message.voice.file_id)
@@ -829,14 +867,15 @@ async def process_voice(message, is_business):
         await send_answer(message, "Голосовое не открылось. Напиши текстом.", is_business)
 
 
-# ============================ PHOTO (ночью тоже работает) ============================
+# ============================ PHOTO ============================
 async def process_photo(message, is_business):
+    key = get_chat_key(message, is_business)
+    session_tick(key)
     try:
         await send_typing(message, is_business)
         f = await bot.get_file(message.photo[-1].file_id)
         raw = (await bot.download_file(f.file_path)).read()
         b64 = base64.b64encode(raw).decode()
-        key = get_chat_key(message, is_business)
         cap = message.caption or "Что тут? Коротко и по-человечески."
 
         resp = await vision_complete([
@@ -851,6 +890,13 @@ async def process_photo(message, is_business):
         u = getattr(resp, "usage", None)
         if u:
             budget_add(getattr(u, "total_tokens", 0))
+
+        # фото тоже попадает в память диалога
+        msgs = get_history(key)
+        add_to_history(msgs, "user", "[фото] " + (message.caption or ""))
+        add_to_history(msgs, "assistant", ans or "не разглядела")
+        save_history()
+
         await send_answer(message, ans or "Не разглядела, пришли получше.", is_business)
     except RuntimeError as e:
         if "DAILY_BUDGET" in str(e):
@@ -883,6 +929,8 @@ async def extract_doc(message):
 
 
 async def process_doc(message, is_business):
+    key = get_chat_key(message, is_business)
+    session_tick(key)
     try:
         txt = await extract_doc(message)
         if not txt:
@@ -910,6 +958,7 @@ async def cmd_start(m: Message):
 async def cmd_help(m: Message):
     await m.answer("Умею: объяснить тему, написать и разобрать код, решить задачу по шагам, "
                    "посмотреть фото, послушать голосовое, прочитать txt/pdf/docx.\n\n"
+                   "Помню наш разговор час. Если пропадёшь дольше — начнём заново.\n\n"
                    "/reset — очистить историю")
 
 
@@ -920,8 +969,10 @@ async def cmd_reset(m: Message):
     user_memory.pop(k, None)
     recent_answers.pop(k, None)
     recent_toxic.pop(k, None)
+    last_seen.pop(k, None)
     save_history()
     save_json(MEMORY_FILE, user_memory)
+    save_json(SEEN_FILE, last_seen)
     await m.answer("Забыла. С чистого листа.")
 
 
@@ -932,6 +983,7 @@ async def cmd_budget(m: Message):
     await m.answer(f"Сегодня: {budget.get('tokens', 0)} / {DAILY_BUDGET} токенов\n"
                    f"Осталось: {budget_left()}\n"
                    f"Рабочая vision-модель: {_working_vision or 'ещё не найдена'}\n"
+                   f"Активных сессий: {len(last_seen)}\n"
                    f"Мёртвых чатов: {len(dead_chats)}\n"
                    f"Выключено: {len(disabled_chats)}")
 
@@ -1044,7 +1096,8 @@ async def main():
     print("фото:", VISION_MODEL, "| кандидатов:", len(VISION_CANDIDATES))
     print("голос:", AUDIO_MODEL)
     print("ответ:", get_max_tokens(), "токенов | пауза:", MIN_API_GAP, "с")
-    print("медиа ночью: разрешено без лимита")
+    print("память: TTL", SESSION_TTL // 60, "мин молчания")
+    print("медиа ночью: разрешено")
     print("бюджет сегодня:", budget.get("tokens", 0), "/", DAILY_BUDGET)
     print("=" * 40)
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
